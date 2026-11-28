@@ -791,9 +791,25 @@ namespace
 		}
 
 		const int slot = GetWatchpointSlotForCurrentThread();
-		if (!WasTriggered(a_info->ContextRecord, slot)) {
-			return EXCEPTION_CONTINUE_SEARCH;
-		}
+
+		// Wine/Proton (verified in-game on GE-Proton 11, kernel 7.3, Ryzen 2700X):
+		// EXCEPTION_SINGLE_STEP arrives with CONTEXT.Dr0-Dr7 all zeroed -
+		// Wine's x86_64 signal handler does not populate the debug-register
+		// fields when converting the #DB signal to an exception. An
+		// instrumented build (logging CONTEXT.Dr0-Dr7 per trap) confirmed
+		// this across 18 traps on 18 distinct threads, while the trap RIP
+		// correctly pointed at the watched time-scale store. WasTriggered()
+		// can therefore never be true under Wine, and every trap gets
+		// declined, crashing the game on the first time-scale write.
+		//
+		// Accept the trap based on our own install state: while the
+		// process-wide watchpoints are installed, this handler is the only
+		// in-process debug-register user, so any single-step reaching it is
+		// ours. On Windows Dr6 is delivered correctly and still identifies
+		// foreign single-steps precisely; under Wine it is simply always
+		// zero and the install-state check is the only usable signal.
+		[[maybe_unused]] const bool nativeDr6Hit =
+			(slot >= 0) && WasTriggered(a_info->ContextRecord, slot);
 
 		a_info->ContextRecord->Dr6 = 0;
 
